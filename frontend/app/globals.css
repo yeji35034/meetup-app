@@ -11,6 +11,12 @@
   --accent: #17634a;
   --accent-hover: #104a37;
   --on-accent: #ffffff;
+  /* 관심 버튼: 흰 글자가 읽히는 색이라 밝은 화면과 어두운 화면에서 함께 씁니다. */
+  --favorite: #c0322b;
+  --favorite-hover: #9c2620;
+  --favorite-on: #1f62c4;
+  --favorite-on-hover: #184e9d;
+  --on-favorite: #ffffff;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -140,8 +146,11 @@ body {
   box-shadow: 0 0 0 2px var(--accent);
 }
 
-.meetup-card .button {
+/* 상세 보기 아래에 관심 버튼 */
+.meetup-actions {
+  display: grid;
   grid-column: 1 / -1;
+  gap: 8px;
 }
 
 /* 요일 한 칸 */
@@ -212,6 +221,26 @@ body {
   background: var(--selected);
 }
 
+/* 관심 버튼: 등록 전에는 빨간색, 등록하면 파란색 */
+.button-favorite {
+  background: var(--favorite);
+  border-color: var(--favorite);
+  color: var(--on-favorite);
+}
+
+.button-favorite:hover {
+  background: var(--favorite-hover);
+}
+
+.button-favorite[aria-pressed="true"] {
+  background: var(--favorite-on);
+  border-color: var(--favorite-on);
+}
+
+.button-favorite[aria-pressed="true"]:hover {
+  background: var(--favorite-on-hover);
+}
+
 .button:focus-visible {
   outline: 3px solid var(--foreground);
   outline-offset: 2px;
@@ -258,7 +287,7 @@ body {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
-  .meetup-card .button {
+  .meetup-actions {
     grid-column: auto;
   }
 }

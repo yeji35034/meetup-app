@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
 type Meetup = {
@@ -50,12 +50,75 @@ const meetups: Meetup[] = [
 const ALL = "전체";
 const categories = [ALL, "운동", "스터디", "취미"];
 
-// 분류와 제목 검색어를 모두 만족하는 모임만 새 배열로 돌려줍니다.
-function findMeetups(category: string, query: string) {
+const FAVORITES_KEY = "meetup-favorites";
+const NO_FAVORITES: string[] = [];
+const favoriteListeners = new Set<() => void>();
+// 아직 읽지 않았으면 null. 저장소를 쓸 수 없을 때는 이 값만으로 동작합니다.
+let favoritesCache: string[] | null = null;
+
+function readFavorites(): string[] {
+  try {
+    const saved: unknown = JSON.parse(
+      localStorage.getItem(FAVORITES_KEY) ?? "[]",
+    );
+    return Array.isArray(saved)
+      ? saved.filter((id): id is string => typeof id === "string")
+      : NO_FAVORITES;
+  } catch {
+    return NO_FAVORITES;
+  }
+}
+
+function getFavorites() {
+  favoritesCache ??= readFavorites();
+  return favoritesCache;
+}
+
+// 서버에는 저장된 관심 목록이 없으므로 항상 빈 목록으로 그립니다.
+function getServerFavorites() {
+  return NO_FAVORITES;
+}
+
+function saveFavorites(next: string[]) {
+  favoritesCache = next;
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+  } catch {
+    // 저장할 수 없으면 화면이 열려 있는 동안만 유지합니다.
+  }
+  favoriteListeners.forEach((listener) => listener());
+}
+
+function subscribeFavorites(listener: () => void) {
+  // 다른 탭에서 바꾼 관심 목록도 반영합니다. key가 null이면 전체 삭제입니다.
+  function handleStorage(event: StorageEvent) {
+    if (event.key === FAVORITES_KEY || event.key === null) {
+      favoritesCache = null;
+      listener();
+    }
+  }
+  favoriteListeners.add(listener);
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    favoriteListeners.delete(listener);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+type Filter = {
+  category: string;
+  query: string;
+  favoritesOnly: boolean;
+  favoriteIds: string[];
+};
+
+// 분류, 제목 검색어, 관심 조건을 모두 만족하는 모임만 새 배열로 돌려줍니다.
+function findMeetups({ category, query, favoritesOnly, favoriteIds }: Filter) {
   const keyword = query.trim();
   return meetups.filter(
     (meetup) =>
       (category === ALL || meetup.category === category) &&
+      (!favoritesOnly || favoriteIds.includes(meetup.id)) &&
       meetup.title.includes(keyword),
   );
 }
@@ -63,18 +126,26 @@ function findMeetups(category: string, query: string) {
 export default function Home() {
   const [category, setCategory] = useState(ALL);
   const [query, setQuery] = useState("");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const favoriteIds = useSyncExternalStore(
+    subscribeFavorites,
+    getFavorites,
+    getServerFavorites,
+  );
   // 선택한 모임의 ID. null이면 아무것도 선택하지 않은 상태입니다.
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const detailRef = useRef<HTMLElement>(null);
   const detailTitleRef = useRef<HTMLHeadingElement>(null);
+  const favoritesFilterRef = useRef<HTMLButtonElement>(null);
 
-  const visibleMeetups = findMeetups(category, query);
+  const filter: Filter = { category, query, favoritesOnly, favoriteIds };
+  const visibleMeetups = findMeetups(filter);
   // 목록에 보이는 모임만 상세에 표시합니다.
   const selected = visibleMeetups.find((meetup) => meetup.id === selectedId);
 
   // 열려 있던 모임이 새 결과에 없으면 선택을 해제합니다.
-  function clearHiddenSelection(nextCategory: string, nextQuery: string) {
-    const next = findMeetups(nextCategory, nextQuery);
+  function clearHiddenSelection(changed: Partial<Filter>) {
+    const next = findMeetups({ ...filter, ...changed });
     if (!next.some((meetup) => meetup.id === selectedId)) {
       setSelectedId(null);
     }
@@ -82,14 +153,32 @@ export default function Home() {
 
   function selectCategory(next: string) {
     setCategory(next);
-    clearHiddenSelection(next, query);
+    clearHiddenSelection({ category: next });
   }
 
   function changeQuery(next: string, isComposing: boolean) {
     setQuery(next);
     // "러닝"을 치는 중의 "런"처럼 조합 중인 글자로는 선택을 해제하지 않습니다.
     if (!isComposing) {
-      clearHiddenSelection(category, next);
+      clearHiddenSelection({ query: next });
+    }
+  }
+
+  function toggleFavoritesOnly() {
+    const next = !favoritesOnly;
+    setFavoritesOnly(next);
+    clearHiddenSelection({ favoritesOnly: next });
+  }
+
+  function toggleFavorite(id: string) {
+    const next = favoriteIds.includes(id)
+      ? favoriteIds.filter((favoriteId) => favoriteId !== id)
+      : [...favoriteIds, id];
+    saveFavorites(next);
+    clearHiddenSelection({ favoriteIds: next });
+    // 관심만 보는 중에 해제하면 카드가 사라지므로 필터 버튼으로 이동합니다.
+    if (favoritesOnly) {
+      favoritesFilterRef.current?.focus();
     }
   }
 
@@ -153,6 +242,20 @@ export default function Home() {
                 {name}
               </button>
             ))}
+            <button
+              ref={favoritesFilterRef}
+              type="button"
+              className={
+                favoritesOnly
+                  ? "button button-primary"
+                  : "button button-category"
+              }
+              aria-label="관심 모임만 보기"
+              aria-pressed={favoritesOnly}
+              onClick={toggleFavoritesOnly}
+            >
+              관심
+            </button>
           </div>
         </div>
 
@@ -177,23 +280,42 @@ export default function Home() {
                     {meetup.day} {meetup.time}, {meetup.place}
                   </p>
                 </div>
-                <button
-                  id={`open-${meetup.id}`}
-                  type="button"
-                  className="button button-primary"
-                  aria-label={`${meetup.title} 상세 보기`}
-                  onClick={() => openDetail(meetup.id)}
-                >
-                  상세 보기
-                </button>
+                <div className="meetup-actions">
+                  <button
+                    id={`open-${meetup.id}`}
+                    type="button"
+                    className="button button-primary"
+                    aria-label={`${meetup.title} 상세 보기`}
+                    onClick={() => openDetail(meetup.id)}
+                  >
+                    상세 보기
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-favorite"
+                    aria-label={`${meetup.title} 관심`}
+                    aria-pressed={favoriteIds.includes(meetup.id)}
+                    onClick={() => toggleFavorite(meetup.id)}
+                  >
+                    <span aria-hidden="true">
+                      {favoriteIds.includes(meetup.id) ? "♥" : "♡"}
+                    </span>{" "}
+                    관심
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
           <div role="status">
             {visibleMeetups.length === 0 && (
-              <p className="list-empty">조건에 맞는 모임이 없습니다.</p>
+              <p className="list-empty">
+                {favoritesOnly && favoriteIds.length === 0
+                  ? "아직 관심 등록한 모임이 없습니다."
+                  : "조건에 맞는 모임이 없습니다."}
+              </p>
             )}
             <p className="list-count">
+              {favoritesOnly && "관심 · "}
               {category} · {visibleMeetups.length}개
             </p>
           </div>
