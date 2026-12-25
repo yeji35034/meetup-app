@@ -123,6 +123,11 @@ function findMeetups({ category, query, favoritesOnly, favoriteIds }: Filter) {
   );
 }
 
+// 비어 있지 않은 목록에서 하나를 무작위로 고릅니다.
+function pickRandom(candidates: Meetup[]) {
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
 export default function Home() {
   const [category, setCategory] = useState(ALL);
   const [query, setQuery] = useState("");
@@ -189,6 +194,16 @@ export default function Home() {
     detailRef.current?.scrollIntoView({ block: "nearest" });
   }
 
+  // 보이는 모임 중 상세가 열린 모임을 빼고 하나를 무작위로 엽니다.
+  function drawRandom() {
+    const candidates = visibleMeetups.filter(
+      (meetup) => meetup.id !== selected?.id,
+    );
+    // 하나뿐인 모임이 이미 열려 있으면 그대로 둡니다.
+    if (candidates.length === 0) return;
+    openDetail(pickRandom(candidates).id);
+  }
+
   function closeDetail(id: string) {
     flushSync(() => setSelectedId(null));
     // 상세 보기를 눌렀던 카드로 돌아갑니다.
@@ -210,22 +225,32 @@ export default function Home() {
           <label htmlFor="title-search" className="search-label">
             모임 제목 검색
           </label>
-          <input
-            id="title-search"
-            type="search"
-            className="search-input"
-            autoComplete="off"
-            value={query}
-            onChange={(event) =>
-              changeQuery(
-                event.target.value,
-                (event.nativeEvent as InputEvent).isComposing,
-              )
-            }
-            onCompositionEnd={(event) =>
-              changeQuery(event.currentTarget.value, false)
-            }
-          />
+          <div className="search-row">
+            <input
+              id="title-search"
+              type="search"
+              className="search-input"
+              autoComplete="off"
+              value={query}
+              onChange={(event) =>
+                changeQuery(
+                  event.target.value,
+                  (event.nativeEvent as InputEvent).isComposing,
+                )
+              }
+              onCompositionEnd={(event) =>
+                changeQuery(event.currentTarget.value, false)
+              }
+            />
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={visibleMeetups.length === 0}
+              onClick={drawRandom}
+            >
+              랜덤 뽑기
+            </button>
+          </div>
           <div className="category-list" role="group" aria-label="모임 분류">
             {categories.map((name) => (
               <button
